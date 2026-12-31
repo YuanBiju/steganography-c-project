@@ -1,0 +1,63 @@
+Check for insufficient arguments during encoding
+Check operation type (encode/decode/unsupported)
+	if unsupported ==>  print error message
+				  ==> Print Help menu
+				      For encoding : ./a.out -e [src.bmp] [secret.txt] <out.bmp>
+                      For decoding : ./a.out -d [out.bmp]  <out.txt>
+	
+	if encode          ==> Validate arguments
+				 ==> Use Read_and_validate_encode_args function do validate.
+				      ==> check source image having .bmp or not, if yes store name in struct.
+				      ==> check secret text file having .txt or not, if yes store name in struct.
+				      ==> check output provided or not, if not create new file and store in struct.
+				              ==> if provided, check .bmp present or not, store name in struct.
+                                 ==> if all these are ok, return e_success.
+
+    Call do encoding Function
+				 ==>  Open all required files and store pointer in struct.
+				 ==>  Check capacity and perform encoding steps
+                    ==> Get image size & Get file size & store in struct.
+                        ==> Now Check capacity
+						    ==> image size > (16+32+32+32)+(secret file data*8)
+                                Why (16 + 32 + 32 + 32) + (secret file data*8 )?
+                                16 bits ==> for magic string
+                            	32 bits ==> for secret file extenstion size
+								//32 bits ==> for secret file extenstion
+								32 bits ==> for secret file size
+									+	==> secret file data
+									*8  ==> to encode 1 byte of data, need 8 bytes in output image
+				==> Copy Bmp Header 54 bytes
+					==> use temp char array[54], use fread & fwrite.
+					==> fread --> src_img to temp_arr
+					==> fwrite --> temp_arr to out_img
+					==> finally validate 
+							ftell src_img == ftell out_img 
+							hd src.bmp | head -10
+				==> Encode magic string
+				==> Encode secret file extn size
+				==> Encode secret file extn
+				==> Encode secret file size
+				==> Encode secret file data 
+				==> Copy remaining data 
+				==> close all files
+
+	
+	Encoding : 
+				fread --> take bytes from src_image and store in temp_arr
+				pass that temp arr to function
+					==> function will do the encoding logic (modify the temp_arr)
+				fwrite --> store the modified temp_arr in out_img
+				use ftell to validation & print prompt
+
+			(size to lsb)
+			fread(imageBuffer, sizeof(char), 32, encInfo->fptr_src_image);
+			encode_size_to_lsb(file_size, imageBuffer);
+			fwrite(imageBuffer, sizeof(char), 32, encInfo->fptr_stego_image);
+			ftell == ftell
+
+			(byte to lsb)
+			in loop size times
+			fread(imageBuffer,sizeof(char),8,encInfo->fptr_src_image);
+        	encode_byte_to_lsb(encInfo->secret_data[i],imageBuffer);
+        	fwrite(imageBuffer,sizeof(char),8,encInfo->fptr_stego_image);
+			ftell == ftell
