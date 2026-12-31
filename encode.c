@@ -1,27 +1,6 @@
-#include <stdio.h>
-#include <string.h>
-
 #include "encode.h"
-#include "types.h"
-#include "common.h"
 
 /* Function Definitions */
-
-/* Check type of operation
- * Inputs: arguments passed from command line
- * Output: Type of operation to be performed
- */
-OperationType check_operation_type(char *argv[]){
-    if(strncmp(argv[1],"-e",2) == 0){
-        return e_encode;
-    }
-    else if(strncmp(argv[1],"-d",2) == 0){
-        return e_decode;
-    }
-    else{
-        return e_unsupported;
-    }
-}
 
 /* Validate the encoding arguments
  * Inputs: arguments passed from command line, 
@@ -30,7 +9,7 @@ OperationType check_operation_type(char *argv[]){
  */
 Status read_and_validate_encode_args(int argc, char *argv[], EncodeInfo *encInfo){
     char *sptr = NULL;
-    char *c_ptr = NULL;
+    char *cptr = NULL;
 
     // Validate if source image has .bmp extension
     if(((sptr = strstr(argv[2],".bmp"))  != NULL) && (*(sptr+4) == '\0')){
@@ -42,11 +21,11 @@ Status read_and_validate_encode_args(int argc, char *argv[], EncodeInfo *encInfo
     }
 
     // Validate if secret message file has .txt extension
-    if(((c_ptr = strrchr(argv[3],".")) != NULL) && (*(++c_ptr) != '\0')){
+    if(((cptr = strrchr(argv[3],'.')) != NULL) && (*(++cptr) != '\0')){
         encInfo->secret_fname = argv[3];
 
-        // Store the extension in buffer
-        strncpy(encInfo->extn_secret_file,c_ptr,MAX_FILE_SUFFIX);
+        // Store the extension string
+        strncpy(encInfo->extn_secret_file,cptr,MAX_FILE_SUFFIX);
 
         // Store the extension size
         encInfo->extn_size = strnlen(encInfo->extn_secret_file,MAX_FILE_SUFFIX);
@@ -77,15 +56,19 @@ Status read_and_validate_encode_args(int argc, char *argv[], EncodeInfo *encInfo
  * Output: Status denoting e_success or e_failure
  */
 Status do_encoding(EncodeInfo *encInfo){
-    if(e_failure == open_files(encInfo)){
+    if(e_failure == encode_open_files(encInfo)){
         return e_failure;
     }
 
-    if(e_failure == check_capacity(encInfo)){
+    if(e_failure == check_bmp_for_bm(encInfo->fptr_src_image)){
+        return e_failure;
+    }
+
+    if(e_failure == encode_check_capacity(encInfo)){
         return e_failure;
     }
     
-    if(e_failure == copy_bmp_header(encInfo->fptr_src_image,encInfo->fptr_stego_image)){
+    if(e_failure == encode_copy_bmp_header(encInfo->fptr_src_image,encInfo->fptr_stego_image)){
         return e_failure;
     }
 
@@ -109,11 +92,11 @@ Status do_encoding(EncodeInfo *encInfo){
         return e_failure;
     }
 
-    if(e_failure == copy_remaining_img_data(encInfo->fptr_src_image,encInfo->fptr_stego_image)){
+    if(e_failure == encode_copy_remaining_img_data(encInfo->fptr_src_image,encInfo->fptr_stego_image)){
         return e_failure;
     }
 
-    close_files(encInfo);
+    encode_close_files(encInfo);
 
     return e_success;
 }
@@ -124,7 +107,7 @@ Status do_encoding(EncodeInfo *encInfo){
  * Output: FILE pointer for above files
  * Return Value: e_success or e_failure, on file errors
  */
-Status open_files(EncodeInfo *encInfo)
+Status encode_open_files(EncodeInfo *encInfo)
 {
     // Src Image file
     encInfo->fptr_src_image = fopen(encInfo->src_image_fname, "r");
@@ -134,10 +117,6 @@ Status open_files(EncodeInfo *encInfo)
     	perror("fopen");
     	fprintf(stderr, "\n!!! ERROR: Unable to open file %s !!!\n", encInfo->src_image_fname);
     	return e_failure;
-    }
-
-    if(e_failure == check_bmp_for_bm(encInfo)){
-        return e_failure;
     }
 
     // Secret file
@@ -164,38 +143,12 @@ Status open_files(EncodeInfo *encInfo)
     return e_success;
 }
 
-/* Check if bmp file contains "BM" string
- * Inputs: decInfo - decode info structure
- * Return Value: e_success or e_failure
- */
-static Status check_bmp_for_bm(EncodeInfo *encInfo){
-    char valid_str[2];
-
-    rewind(encInfo->fptr_src_image);
-
-    // Read the first two bytes of the input source file
-    fread(valid_str,2,1,encInfo->fptr_src_image);
-
-    if(ferror(encInfo->fptr_src_image)){
-        perror("Read error");
-        return e_failure;
-    }
-
-    // The first two bytes must be BM for a valid bmp file
-    if(strncmp(valid_str,BMP_VALID_STR,2)){
-        fprintf(stderr,"\n!!! File is not a valid bmp file !!!\n");
-        return e_failure;
-    }
-
-    return e_success;
-}
-
 /* Check capacity of the source image
  * Inputs: encInfo - Struture with encoding details
  * Output: Status denoting e_success or e_failure
  */
-Status check_capacity(EncodeInfo *encInfo){
-    int required_capacity = MAGIC_STRING_SIZE + SECRET_FILE_EXT_SIZE + SECRET_FILE_SIZE;
+Status encode_check_capacity(EncodeInfo *encInfo){
+    uint required_capacity = MAGIC_STRING_SIZE + SECRET_FILE_EXT_SIZE + SECRET_FILE_SIZE;
 
     encInfo->image_capacity = get_image_size_for_bmp(encInfo->fptr_src_image);
 
@@ -206,44 +159,11 @@ Status check_capacity(EncodeInfo *encInfo){
     required_capacity += encInfo->extn_size;
 
     if(encInfo->image_capacity < required_capacity){
-        fprintf(stderr, "\n!!! The image doesn't have enough capacity to hold the message !!!\nRequired capacity = %ld\nAvailable capacity = %ld",required_capacity,encInfo->image_capacity);
+        fprintf(stderr, "\n!!! The image doesn't have enough capacity to hold the message !!!\nRequired capacity = %u\nAvailable capacity = %u",required_capacity,encInfo->image_capacity);
         return e_failure;
     }
 
     return e_success;
-}
-
-/* Get image size
- * Input: Image file ptr
- * Output: width * height * bytes per pixel (3 in our case)
- * Description: In BMP Image, width is stored in offset 18,
- * and height after that. size is 4 bytes
- */
-uint get_image_size_for_bmp(FILE *fptr_image)
-{
-    uint width, height;
-    // Seek to 18th byte
-    fseek(fptr_image, 18, SEEK_SET);
-
-    // Read the width (an int)
-    fread(&width, sizeof(int), 1, fptr_image);
-    printf("width = %u\n", width);
-
-    // Read the height (an int)
-    fread(&height, sizeof(int), 1, fptr_image);
-    printf("height = %u\n", height);
-
-    // Return image capacity
-    return width * height * 3;
-}
-
-/* Get size of secret message file
- * Inputs: file pointer to the secret message file
- * Output: size of secret message file
- */
-uint get_file_size(FILE *fptr){
-    fseek(fptr,0,SEEK_END);
-    return ftell(fptr);
 }
 
 /* Copy bmp image header 
@@ -251,7 +171,7 @@ uint get_file_size(FILE *fptr){
  * fptr_dest_image = pointer to destination image
  * Output: Status denoting e_success or e_failure
  */
-Status copy_bmp_header(FILE *fptr_src_image, FILE *fptr_dest_image){
+Status encode_copy_bmp_header(FILE *fptr_src_image, FILE *fptr_dest_image){
 
     char buffer[BMP_HEADER_SIZE]; // Buffer to hold header data
 
@@ -344,6 +264,8 @@ Status encode_secret_file_size(EncodeInfo *encInfo){
 Status encode_secret_file_data(EncodeInfo *encInfo){
     char data;
 
+    rewind(encInfo->fptr_secret);
+
     for(int i=0;i<encInfo->size_secret_file;i++){
         fread(&data,1,1,encInfo->fptr_secret);
 
@@ -365,7 +287,7 @@ Status encode_secret_file_data(EncodeInfo *encInfo){
  * fptr_stego_image - file pointer to stego image
  * Output: Status denoting e_success or e_failure
  */
-Status copy_remaining_img_data(FILE *fptr_src_image, FILE *fptr_dest_image){
+Status encode_copy_remaining_img_data(FILE *fptr_src_image, FILE *fptr_dest_image){
     char data;
 
     while(fread(&data,1,1,fptr_src_image)){
@@ -381,14 +303,15 @@ Status copy_remaining_img_data(FILE *fptr_src_image, FILE *fptr_dest_image){
             perror("Write error");
             return e_failure;
         }
-
     }
+
+    return e_success;
 }
 
 /* Close all opened files
  * Inputs: encInfo - encoding info structure
  */
-void close_files(EncodeInfo *encInfo){
+void encode_close_files(EncodeInfo *encInfo){
     fclose(encInfo->fptr_src_image);
     fclose(encInfo->fptr_secret);
     fclose(encInfo->fptr_stego_image);
@@ -430,12 +353,13 @@ Status encode_int_to_lsb(int data, FILE *fptr_src_image, FILE *fptr_stego_image)
     return e_success;
 }
 
-/* Int encoding function
+/* Byte encoding function
  * Inputs: data to be encoded,
  * fptr_src_image - file pointer to source image
  * fptr_stego_image - file pointer to stego image
  */
 Status encode_byte_to_lsb(char data, FILE *fptr_src_image, FILE *fptr_stego_image){
+
     char encode_buffer[BYTE_SIZE_IN_BITS];
 
     // Read 8 bytes of data

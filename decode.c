@@ -1,16 +1,4 @@
-#include <stdio.h>
-#include <string.h>
-
 #include "decode.h"
-#include "types.h"
-#include "common.h"
-
-/* Validate and open bmp file from arguments */
-static Status validate_bmp_file(const char *input_file, DecodeInfo *decInfo);
-/* Get secret file extension from bmp file*/
-static Status get_secret_file_extension(FILE *fptr_bmp);
-/* Validate and open secret message text file*/
-static Status validate_secret_file(const char *input_file, DecodeInfo *decInfo);
 
 /* Function Definitions */
 
@@ -21,92 +9,125 @@ static Status validate_secret_file(const char *input_file, DecodeInfo *decInfo);
  * Return: Status denoting e_success or e_failure
  */
 Status read_and_validate_decode_args(int argc, char *argv[], DecodeInfo *decInfo){
-    if(e_failure == validate_bmp_file(argv[2],decInfo)){
-        return e_failure;
-    }
-    
-    return e_success;
-}
-
-/* Validate and open bmp file from arguments */
-Status validate_bmp_file(const char *input_file, DecodeInfo *decInfo){
     char *sptr = NULL;
+    char *c_ptr = NULL;
 
     // Validate if source image has .bmp extension
-    if(((sptr = strstr(input_file,".bmp")) != NULL) && (*(sptr+4) == '\0')){
-        decInfo->stego_image_fname = input_file;
+    if(((sptr = strstr(argv[2],".bmp"))  != NULL) && (*(sptr+4) == '\0')){
+        decInfo->stego_image_fname = argv[2];
     }
     else{
         fprintf(stderr, "\n!!!Third argument should be a .bmp file!!!\n");
         return e_failure;
     }
 
-    decInfo->fptr_stego_image = fopen(decInfo->stego_image_fname,"r");
+    if(argc == 4){
+        // Validate if secret message file has .txt extension
+        if(((c_ptr = strrchr(argv[3],'.')) != NULL) && (*(++c_ptr) != '\0')){
+            decInfo->secret_fname = argv[3];
 
-    if(decInfo->fptr_stego_image == NULL){
-    	perror("fopen");
-    	fprintf(stderr, "\n!!! ERROR: Unable to open file %s !!!\n", decInfo->stego_image_fname);
-    	return e_failure;
+            // Store the extension string
+            strncpy(decInfo->extn_secret_file,c_ptr,MAX_FILE_SUFFIX);
+
+            // Store the extension size
+            decInfo->extn_size = strnlen(decInfo->extn_secret_file,MAX_FILE_SUFFIX);
+        }
+        else{
+            fprintf(stderr, "\n!!!Fourth argument should be a text file!!!\n");
+            return e_failure;
+        }
+    }
+    else{
+        decInfo->secret_fname = "out.txt";
+    }
+    
+    return e_success;
+}
+
+/* Perform decoding of bmp file and extract secret message 
+ * Inputs: decInfo - decode info structure,
+ * Return: Status denoting e_success or e_failure
+ */
+Status do_decoding(DecodeInfo *decInfo){
+    if(e_failure == decode_open_files(decInfo)){
+        return e_failure;
     }
 
     if(e_failure == check_bmp_for_bm(decInfo->fptr_stego_image)){
         return e_failure;
     }
 
-    if(e_failure == check_bmp_for_magic_string(decInfo->fptr_stego_image)){
+    if(e_failure == decode_check_image_for_magic_string(decInfo->fptr_stego_image)){
         return e_failure;
     }
 
-    if(e_failure == get_extn_from_bmp(decInfo->fptr_stego_image)){
+    if(e_failure == decode_secret_file_extension_size(decInfo)){
         return e_failure;
+    }
+
+    if(e_failure == decode_secret_file_extension(decInfo)){
+        return e_failure;
+    }
+
+    if(e_failure == decode_secret_file_size(decInfo)){
+        return e_failure;
+    }
+
+    if(e_failure == decode_secret_file_data(decInfo)){
+        return e_failure;
+    }
+
+    decode_close_files(decInfo);
+
+    return e_success;
+}
+
+/* Get File pointers for i/p and o/p files 
+ * Inputs: decInfo - decode info structure,
+ * Return: Status denoting e_success or e_failure
+ */
+Status decode_open_files(DecodeInfo *decInfo){
+    // Stego image
+    decInfo->fptr_stego_image = fopen(decInfo->stego_image_fname,"r");
+
+    if(decInfo->fptr_stego_image == NULL){
+        perror("fopen");
+        fprintf(stderr, "\n!!! ERROR: Unable to open file %s !!!\n", decInfo->stego_image_fname);
+        return e_failure;
+    }
+
+    // Secret file
+    decInfo->fptr_secret = fopen(decInfo->secret_fname, "w");
+
+    if (decInfo->fptr_secret == NULL)
+    {
+    	perror("fopen");
+    	fprintf(stderr, "\n!!! ERROR: Unable to open file %s !!!\n", decInfo->secret_fname);
+    	return e_failure;
     }
 
     return e_success;
 }
 
-/* Check if bmp file contains "BM" string
- * Inputs: fptr_bmp - file pointer to bmp file
- * Return: Status denoting e_success or e_failure 
+/* Validate magic string in stego image 
+ * Inputs: fptr_image - pointer to stego image,
+ * Return: Status denoting e_success or e_failure
  */
-static Status check_bmp_for_bm(FILE *fptr_bmp){
-    char valid_str[2];
+Status decode_check_image_for_magic_string(FILE *fptr_image){
 
-    rewind(fptr_bmp);
+    char magic_str[2];
 
-    fread(valid_str,2,1,fptr_bmp);
+    fseek(fptr_image,BMP_HEADER_SIZE,SEEK_SET);
 
-    if(ferror(fptr_bmp)){
-        perror("Read error");
+    if(e_failure == decode_byte_from_lsb(&magic_str[0],fptr_image)){
         return e_failure;
     }
 
-    if(strncmp(valid_str,BMP_VALID_STR,2)){
-        fprintf(stderr, "\n!!! ERROR: bmp file is invalid !!!\n");
+    if(e_failure == decode_byte_from_lsb(&magic_str[1],fptr_image)){
         return e_failure;
     }
 
-    return e_success;
-}
-
-/* Check if bmp file contains magic string
- * Inputs: fptr_bmp - file pointer to bmp file
- * Return: Status denoting e_success or e_failure 
- */
-static Status check_bmp_for_magic_string(FILE *fptr_bmp){
-    char valid_str[2];
-
-    // Move file pointer to after the header to read the magic string
-    fseek(fptr_bmp,BMP_HEADER_SIZE,SEEK_SET);
-
-    // Read the magic string
-    fread(valid_str,2,1,fptr_bmp);
-
-    if(ferror(fptr_bmp)){
-        perror("Read error");
-        return e_failure;
-    }
-
-    if(strncmp(valid_str,MAGIC_STRING,2)){
+    if(strncmp(magic_str,MAGIC_STRING,2)){
         fprintf(stderr, "\n!!! ERROR: Magic string doesn't match !!!\n");
         return e_failure;
     }
@@ -114,96 +135,128 @@ static Status check_bmp_for_magic_string(FILE *fptr_bmp){
     return e_success;
 }
 
-/* Check if bmp file contains magic string
- * Inputs: decInfo - decode info structure
- * Return: Status denoting e_success or e_failure 
+/* Decode Secret file extension size
+ * decInfo: decode info struct
+ * Return: Status denoting e_success or e_failure
  */
-static Status get_secret_file_extension(DecodeInfo *decInfo){
-    // Read the size of secret file extension
-    fread(&decInfo->extn_size,2,1,decInfo->fptr_stego_image);
-
-    if(ferror(decInfo->fptr_stego_image)){
-        perror("Read error");
-        return e_failure;
-    }
-
-    // Read the extension from the bmp file
-    fread(decInfo->extn_secret_file,decInfo->extn_size,1,decInfo->fptr_stego_image);
-
-    if(ferror(decInfo->fptr_stego_image)){
-        perror("Read error");
+Status decode_secret_file_extension_size(DecodeInfo *decInfo){
+    if(e_failure == decode_int_from_lsb(&decInfo->extn_size,decInfo->fptr_stego_image)){
         return e_failure;
     }
 
     return e_success;
+}
+
+/* Decode secret file extension
+ * Inputs: decInfo - decode info struct
+ * Return: Status denoting e_success or e_failure
+ */
+Status decode_secret_file_extension(DecodeInfo *decInfo){
+
+    for(int i = 0;i < decInfo->extn_size;i++){
+        if(e_failure == decode_byte_from_lsb(&decInfo->extn_secret_file[i],decInfo->fptr_stego_image)){
+            return e_failure;
+        }
+    }
+
+    return e_success;
+}
+
+/* Decode the secret file size
+ * Inputs: decInfo - decode info struct
+ * Return: Status denoting e_success or e_failure
+ */
+Status decode_secret_file_size(DecodeInfo *decInfo){
+    if(e_failure == decode_int_from_lsb(&decInfo->size_secret_file,decInfo->fptr_stego_image)){
+        return e_failure;
+    }
+
+    return e_success;
+}
+
+/* Decode secret file data
+ * Inputs: decInfo - decode info struct
+ * Return: Status denoting e_success or e_failure
+ */
+Status decode_secret_file_data(DecodeInfo *decInfo){
+    char data=0;
+
+    for(int i = 0;i < decInfo->size_secret_file;i++){
+        if(e_failure == decode_byte_from_lsb(&data,decInfo->fptr_stego_image)){
+            return e_failure;
+        }
+
+        fwrite(&data,1,1,decInfo->fptr_secret);
+
+        if(ferror(decInfo->fptr_secret)){
+            perror("Write error");
+            return e_failure;
+        }
+    }
+
+    return e_success;
+}
+
+/* Close all opened files
+ * Inputs: decInfo - decode info structure,
+ */
+void decode_close_files(DecodeInfo *decInfo){
+    fclose(decInfo->fptr_secret);
+    fclose(decInfo->fptr_stego_image);
 }
 
 /* Int decoding function
- * Inputs: pointer to setgo image,
- * fptr_src_image - file pointer to source image
+ * Inputs: buffer to store decoded int,
  * fptr_stego_image - file pointer to stego image
- * Output: Status denoting e_success or e_failure
- */
-Status encode_int_to_lsb(int *data, FILE *fptr_stego_image){
-    char encode_buffer[INT_SIZE_IN_BITS];
+ * Return: Status denoting e_success or e_failure
+ */ 
+Status decode_int_from_lsb(int *data,FILE *fptr_stego_image){
+    char decode_buffer[INT_SIZE_IN_BITS];
 
     // Read 8 bytes of data
-    fread(encode_buffer,INT_SIZE_IN_BITS,1,fptr_src_image);
+    fread(decode_buffer,INT_SIZE_IN_BITS,1,fptr_stego_image);
 
-    if(ferror(fptr_src_image)){
+    if(ferror(fptr_stego_image)){
         perror("Read error");
         return e_failure;
     }
 
-    for(int i=0;i<INT_SIZE_IN_BITS;i++){
-        if(data&(1U<<(31-i))){
-            encode_buffer[i] |= 1;
+    for(int i = INT_SIZE_IN_BITS-1;i >= 0;i--){
+        if(decode_buffer[31-i]&1){
+            *data |= (1U<<i);
         }
         else{
-            encode_buffer[i] &= ~(1);
+            *data &= ~(1U<<i);
         }
-    }
-
-    fwrite(&encode_buffer,INT_SIZE_IN_BITS,1,fptr_stego_image);
-
-    if(ferror(fptr_stego_image)){
-        perror("Write error");
-        return e_failure;
     }
 
     return e_success;
 }
 
-/* Int encoding function
- * Inputs: data to be encoded,
- * fptr_src_image - file pointer to source image
+/* Byte decoding function
+ * Inputs: buffer to store decoded byte,
  * fptr_stego_image - file pointer to stego image
+ * Return: Status denoting e_success or e_failure
  */
-Status encode_byte_to_lsb(char data, FILE *fptr_src_image, FILE *fptr_stego_image){
-    char encode_buffer[BYTE_SIZE_IN_BITS];
+Status decode_byte_from_lsb(char *data, FILE *fptr_stego_image){
+
+    char decode_buffer[BYTE_SIZE_IN_BITS];
 
     // Read 8 bytes of data
-    fread(encode_buffer,BYTE_SIZE_IN_BITS,1,fptr_src_image);
+    fread(decode_buffer,BYTE_SIZE_IN_BITS,1,fptr_stego_image);
 
-    if(ferror(fptr_src_image)){
+    if(ferror(fptr_stego_image)){
         perror("Read error");
         return e_failure;
     }
 
-    for(int i=0;i<BYTE_SIZE_IN_BITS;i++){
-        if(data&(1<<(7-i))){
-            encode_buffer[i] |= 1;
+    for(int i = BYTE_SIZE_IN_BITS-1;i >= 0;i--){
+        if(decode_buffer[7-i]&1){
+            *data |= (1<<i);
         }
         else{
-            encode_buffer[i] &= ~(1);
+            *data &= ~(1<<i);
         }
-    }
-
-    fwrite(&encode_buffer,BYTE_SIZE_IN_BITS,1,fptr_stego_image);
-
-    if(ferror(fptr_stego_image)){
-        perror("Write error");
-        return e_failure;
     }
 
     return e_success;

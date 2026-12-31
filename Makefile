@@ -3,7 +3,7 @@ CFLAGS = -Wall -Wextra -g
 
 TARGET = a.out
 
-SRCS = main.c encode.c
+SRCS = main.c encode.c decode.c util.c
 OBJS = $(SRCS:.c=.o)
 
 $(TARGET): $(OBJS)
